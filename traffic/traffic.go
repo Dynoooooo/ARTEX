@@ -302,6 +302,10 @@ type Traffic struct {
 	// captureToken authenticates the capture marker of a sandbox egress
 	// proxy (CaptureToken).
 	captureToken string
+	// taskAuthKey signs per-task local attribution credentials (TaskProxyURL),
+	// kept distinct from captureToken so local Bash cannot forge artex-capture
+	// chains or another task's task_id.
+	taskAuthKey []byte
 	// The loopback leg of PinUpstream, started on first use.
 	pinLegOnce sync.Once
 	pinLegAddr string
@@ -368,7 +372,7 @@ func Open(dir, addr string) (*Traffic, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), snaps: newSnapTable(), captureToken: rand.Text()}
+	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), snaps: newSnapTable(), captureToken: rand.Text(), taskAuthKey: []byte(rand.Text())}
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
@@ -391,6 +395,10 @@ func Open(dir, addr string) (*Traffic, error) {
 		db.Close()
 		return nil, fmt.Errorf("load the MITM CA: %w", err)
 	}
+	// Cancellation during teardown is not a proxy failure; without this the
+	// library's error branch would print a goroutine stack per cancelled
+	// request to stderr / the host's docker logs (proxy_log_quiet.go).
+	installProxyLogFilter()
 	p, err := mproxy.NewProxy(&mproxy.Options{
 		Addr:        addr,
 		SslInsecure: true,
